@@ -1,0 +1,269 @@
+================================================================================
+  RÉSUMÉ COMPLET DU PROJET — PLATEFORME E-COMMERCE FULLSTACK
+  React (Vite) + Express.js + MongoDB Atlas
+================================================================================
+
+STRUCTURE DU PROJET
+────────────────────
+fullstack project/
+├── clients/              ← Frontend React (Vite)
+│   └── src/
+│       ├── main.jsx
+│       ├── App.jsx
+│       ├── App.css
+│       ├── Navbar.jsx
+│       ├── Catalog.jsx
+│       ├── Cart.jsx
+│       ├── Login.jsx
+│       ├── Register.jsx
+│       ├── ClientDashboard.jsx
+│       └── MerchantDashboard.jsx
+└── serveur/              ← Backend Express
+    ├── serveur.js
+    └── models/
+        ├── Users.js
+        ├── Products.js
+        └── Orders.js
+
+================================================================================
+  RÔLES UTILISATEURS
+================================================================================
+
+  CLIENT     → consulter le catalogue, ajouter au panier, passer une commande
+               (avec formulaire de livraison), voir ses commandes.
+
+  COMMERÇANT → gérer ses produits (CRUD + stock + image), recevoir et gérer
+               les commandes de ses clients (changer le statut).
+
+================================================================================
+  FLUX APPLICATIF
+================================================================================
+
+  1. Page d'accueil (/) = Catalog.jsx
+     └─ Affiche tous les produits en stock (GET /catalogue)
+     └─ Recherche en temps réel
+     └─ Bouton "Ajouter au panier" → stocké dans localStorage
+
+  2. Inscription (/register) = Register.jsx
+     └─ Choix du rôle : Client ou Commerçant
+     └─ Champs : nom, âge, email, mot de passe, rôle
+     └─ POST /register → redirige vers /login
+
+  3. Connexion (/login) = Login.jsx
+     └─ POST /login → reçoit { token, name, role }
+     └─ Stocke token + name + role dans localStorage
+     └─ Redirige : client → (/), commerçant → (/commercant)
+
+  4. Panier (/panier) = Cart.jsx — 3 étapes :
+     ├─ Étape 1 : liste des articles (modifier qté / supprimer)
+     ├─ Étape 2 : formulaire de livraison (nom, téléphone, adresse)
+     └─ Étape 3 : écran de succès
+
+  5. Espace client (/mon-compte) = ClientDashboard.jsx
+     └─ Historique de ses commandes + statuts (GET /mes-achats)
+
+  6. Espace commerçant (/commercant) = MerchantDashboard.jsx
+     ├─ Onglet "Mes Produits" : CRUD produits (GET/POST/PUT/DELETE /mes-produits)
+     └─ Onglet "Commandes reçues" : liste + changement de statut
+
+================================================================================
+  BACKEND — serveur/serveur.js
+================================================================================
+
+DÉPENDANCES
+  express, mongoose, cors, bcrypt, jsonwebtoken, dns
+
+MIDDLEWARES
+  authMiddleware  → vérifie le JWT, attache req.user
+  requireRole(r)  → vérifie req.user.role === r
+
+ROUTES AUTH
+  POST /register  → crée l'utilisateur (bcrypt + rôle)
+  POST /login     → vérifie email/mdp, retourne { token, name, role }
+
+ROUTES CATALOGUE (public)
+  GET  /catalogue → produits avec stock > 0, populate userId.name
+
+ROUTES COMMERÇANT (auth + rôle commercant)
+  GET    /mes-produits            → liste ses produits
+  POST   /mes-produits            → crée un produit
+  PUT    /mes-produits/:id        → modifie un produit
+  DELETE /mes-produits/:id        → supprime un produit
+  GET    /mes-commandes           → commandes reçues
+  PATCH  /mes-commandes/:id/statut → change le statut d'une commande
+
+ROUTES CLIENT (auth + rôle client)
+  POST /commandes   → passe une commande :
+                       - reçoit { items, livraison }
+                       - groupe par commerçant → 1 Order par commerçant
+                       - décrémente le stock des produits
+  GET  /mes-achats  → historique de ses commandes
+
+================================================================================
+  MODÈLES MONGOOSE — serveur/models/
+================================================================================
+
+── Users.js ──────────────────────────────────────────────────────────────────
+  name     : String (required)
+  age      : Number (required)
+  email    : String (required, unique)
+  password : String (required, hashé bcrypt)
+  role     : String enum ['client', 'commercant'] default 'client'
+
+── Products.js ───────────────────────────────────────────────────────────────
+  userId      : ObjectId → ref User (le commerçant propriétaire)
+  nom         : String (required)
+  designation : String (required)
+  image       : String (base64, optionnel)
+  prix        : Number (required, min 0)
+  stock       : Number (required, min 0, default 0)
+  timestamps
+
+── Orders.js ─────────────────────────────────────────────────────────────────
+  clientId   : ObjectId → ref User
+  clientName : String
+  merchantId : ObjectId → ref User
+  items      : [{ productId, nom, prix, quantite }]
+  livraison  : { nom, telephone, adresse }   ← infos de livraison du client
+  total      : Number
+  statut     : enum ['en attente','confirmée','expédiée','livrée','annulée']
+               default 'en attente'
+  timestamps
+
+================================================================================
+  FRONTEND — clients/src/
+================================================================================
+
+── main.jsx ──────────────────────────────────────────────────────────────────
+  Enveloppe <App/> dans <BrowserRouter> (obligatoire pour React Router).
+
+── App.jsx ───────────────────────────────────────────────────────────────────
+  Déclare les routes avec React Router v7 :
+    /           → Catalog (public)
+    /panier     → Cart (public)
+    /login      → Login
+    /register   → Register
+    /mon-compte → ClientDashboard (protégé : rôle client)
+    /commercant → MerchantDashboard (protégé : rôle commercant)
+    *           → redirect /
+
+  RoleRoute : composant gardien qui vérifie token + rôle dans localStorage.
+
+── Navbar.jsx ────────────────────────────────────────────────────────────────
+  Barre de navigation commune à toutes les pages.
+  - Logo "ShopApp" → lien /
+  - Panier avec badge (nb d'articles) mis à jour via event 'cart-updated'
+  - Si non connecté : boutons Connexion / S'inscrire
+  - Si connecté client : nom + "Mes commandes" + Déconnexion
+  - Si connecté commerçant : nom + "Mon espace" + Déconnexion
+  - Déconnexion : vide localStorage + redirige /
+
+── Catalog.jsx ───────────────────────────────────────────────────────────────
+  Page d'accueil publique.
+  - Charge tous les produits depuis GET /catalogue au montage
+  - Barre de recherche filtrée localement (nom + désignation)
+  - Grille de cards avec image, vendeur, nom, désignation, prix, bouton panier
+  - addToCart : incrémente la qté si déjà présent, sinon ajoute
+  - Toast notification 2.5s après ajout
+  - Dispatch event 'cart-updated' pour màj badge navbar
+
+── Cart.jsx ──────────────────────────────────────────────────────────────────
+  Panier en 3 étapes (state: 'cart' | 'form' | 'success').
+
+  Étape 'cart' :
+    - Lit le panier depuis localStorage au init (lazy useState)
+    - Liste des articles avec +/- quantité et suppression
+    - Résumé total avec bouton "Passer la commande →"
+    - Si non connecté : lien Se connecter
+    - Si commerçant : message d'erreur
+
+  Étape 'form' :
+    - Formulaire : nom/prénom, téléphone, adresse
+    - Affiche le total récapitulatif
+    - Bouton "← Retour au panier"
+    - Soumission : POST /commandes avec { items, livraison }
+    - Vide le panier, passe à 'success'
+
+  Étape 'success' :
+    - Écran de confirmation avec liens vers catalogue et mes commandes
+
+── Login.jsx ─────────────────────────────────────────────────────────────────
+  Formulaire email + mot de passe.
+  POST /login → sauvegarde token, name, role dans localStorage.
+  Redirection : commercant → /commercant | client → /
+
+── Register.jsx ──────────────────────────────────────────────────────────────
+  Sélecteur visuel de rôle (Client 🛒 / Commerçant 🏪).
+  Champs : nom complet, âge, email, mot de passe.
+  POST /register → redirige /login après 1.5s.
+
+── ClientDashboard.jsx ───────────────────────────────────────────────────────
+  Page "Mes commandes" du client (route protégée /mon-compte).
+  GET /mes-achats → liste de commandes avec articles, total, statut (badge coloré).
+  Lien "Continuer les achats" vers le catalogue.
+
+── MerchantDashboard.jsx ─────────────────────────────────────────────────────
+  Page commerçant (route protégée /commercant).
+  Deux onglets :
+
+  [Onglet Produits — ProduitsTab]
+    GET /mes-produits → grille de cards produit
+    Bouton "+ Nouveau produit" → modal création
+    Survol card → boutons ✏️ modifier / 🗑️ supprimer
+    Modal formulaire : nom, désignation, prix, stock, image (base64 FileReader)
+    Confirm dialog avant suppression
+    Pill stock : vert (ok) / jaune (≤5) / rouge (rupture)
+
+  [Onglet Commandes — CommandesTab]
+    GET /mes-commandes → liste d'orders
+    Chaque order affiche :
+      - ID, nom client, date, badge statut
+      - Select dropdown pour changer le statut (PATCH /mes-commandes/:id/statut)
+      - Détail des articles (nom × qté → prix)
+      - Bloc livraison 📦 : nom, téléphone, adresse du client
+      - Total de la commande
+
+================================================================================
+  POINTS TECHNIQUES IMPORTANTS
+================================================================================
+
+  JWT
+    Le token contient : { userId, email, role }
+    Signé avec secret 'ton_secret_jwt_change_moi' (à changer en prod)
+    Durée : 1 jour
+
+  Panier (localStorage)
+    Format : [{ productId, merchantId, nom, prix, image, quantite, stock }]
+    Synchronisation entre composants via window.dispatchEvent(new Event('cart-updated'))
+
+  Images produits
+    Stockées en base64 dans MongoDB via FileReader.readAsDataURL()
+    Limite express.json : 10mb
+
+  Commandes multi-commerçants
+    Un panier avec N commerçants → N documents Order distincts
+    Chaque Order appartient à un seul merchantId
+
+  Statuts de commande
+    en attente → confirmée → expédiée → livrée
+                                      → annulée
+
+  Protection des routes
+    Frontend : composant RoleRoute (localStorage token + role)
+    Backend  : middleware authMiddleware + requireRole()
+
+================================================================================
+  DÉMARRAGE DU PROJET
+================================================================================
+
+  Backend :
+    cd serveur
+    node serveur.js
+    → écoute sur http://localhost:3000
+
+  Frontend :
+    cd clients
+    npm run dev
+    → écoute sur http://localhost:5173
+
+================================================================================
